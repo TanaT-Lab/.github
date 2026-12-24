@@ -1,0 +1,122 @@
+# Reusable workflow: test
+#
+# Runs pytest over a Python version matrix, with pytest-xdist and coverage.
+# Optionally uploads coverage.xml to Codecov from one matrix entry.
+#
+# Inputs:
+#   working-directory  Package root in the caller repo (default ".").
+#                      Every run step runs there; path inputs are relative to it.
+#   python-versions    JSON list, as a string, of Python versions to test
+#                      (default '["3.10", "3.13"]').
+#   extras             Extra to install, as in ".[<extras>]" (default "test").
+#                      Empty installs the package with no extra.
+#   test-path          Test directory or file, relative to working-directory
+#                      (default "tests").
+#   pytest-args        Extra pytest arguments (default "-n auto --import-mode=importlib").
+#   cov-source         Coverage source, passed to --cov (default ".").
+#   codecov            Upload coverage to Codecov (default false).
+#   codecov-python     The one matrix entry that uploads (default "3.13").
+#
+# Secrets:
+#   CODECOV_TOKEN      Optional. Codecov upload token; without it the upload is
+#                      tokenless (public repositories only).
+#
+# Caller snippet (upload coverage on tags only):
+#
+#   jobs:
+#     test:
+#       uses: TanaT-Lab/.github/.github/workflows/test.yml@v1
+#       with:
+#         codecov: ${{ startsWith(github.ref, 'refs/tags/v') }}
+#       secrets:
+#         CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+name: Test
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        type: string
+        default: "."
+      python-versions:
+        type: string
+        default: '["3.10", "3.13"]'
+      extras:
+        type: string
+        default: "test"
+      test-path:
+        type: string
+        default: "tests"
+      pytest-args:
+        type: string
+        default: "-n auto --import-mode=importlib"
+      cov-source:
+        type: string
+        default: "."
+      codecov:
+        type: boolean
+        default: false
+      codecov-python:
+        type: string
+        default: "3.13"
+    secrets:
+      CODECOV_TOKEN:
+        required: false
+
+# Minimal permissions by default
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false  # Continue other versions if one fails
+      matrix:
+        python-version: ${{ fromJSON(inputs.python-versions) }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # versions come from git tags (hatch-vcs)
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: ${{ inputs.working-directory }}/pyproject.toml
+
+      - name: Install package
+        env:
+          EXTRAS: ${{ inputs.extras }}
+        run: |
+          python -m pip install --upgrade pip
+          if [ -n "$EXTRAS" ]; then
+            SPEC=".[$EXTRAS]"
+          else
+            SPEC="."
+          fi
+          python -m pip install "$SPEC"
+
+      - name: Run tests
+        env:
+          PYTEST_ARGS: ${{ inputs.pytest-args }}
+          COV_SOURCE: ${{ inputs.cov-source }}
+          TEST_PATH: ${{ inputs.test-path }}
+        # PYTEST_ARGS is split on purpose: it holds several pytest options.
+        run: |
+          pytest -vv $PYTEST_ARGS --cov="$COV_SOURCE" \
+            --cov-report=xml --cov-report=term "$TEST_PATH"
+
+      - name: Upload coverage to Codecov
+        if: inputs.codecov && matrix.python-version == inputs.codecov-python
+        uses: codecov/codecov-action@v4
+        with:
+          files: ${{ inputs.working-directory }}/coverage.xml
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
