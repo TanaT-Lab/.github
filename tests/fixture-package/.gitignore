@@ -1,0 +1,11 @@
+# build outputs
+dist/
+build/
+public/
+coverage.xml
+.coverage
+
+# tool caches
+__pycache__/
+.pytest_cache/
+.ruff_cache/
