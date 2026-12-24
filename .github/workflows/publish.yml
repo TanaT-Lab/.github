@@ -1,0 +1,129 @@
+# Reusable workflow: build and check a Python package, then upload it to PyPI.
+#
+# What it does:
+#   build   - python -m build, twine check --strict dist/*, lists the files in
+#             the step summary, uploads dist/ as the artifact "dist".
+#   upload  - downloads "dist" and runs twine upload dist/* (skipped when
+#             dry-run is true). Runs in the "environment" (approval gate).
+#
+# Inputs:
+#   working-directory  package root in the caller repo (default ".")
+#   python-version     Python used to build and upload (default "3.13")
+#   dry-run            true: build and check, skip the upload (default false)
+#   environment        GitHub environment of the upload job (default "pypi")
+#
+# Secrets:
+#   PYPI_API_TOKEN     PyPI API token. Required unless dry-run is true.
+#
+# Versions come from git tags (hatch-vcs): the checkout uses fetch-depth 0.
+#
+# Caller snippet (tag push only; run after the tests):
+#
+#   jobs:
+#     publish:
+#       if: startsWith(github.ref, 'refs/tags/v')
+#       needs: [test, coverage]
+#       uses: TanaT-Lab/.github/.github/workflows/publish.yml@v1
+#       secrets:
+#         PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+
+name: Publish
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Package root in the caller repo
+        type: string
+        default: "."
+      python-version:
+        description: Python version used to build and upload
+        type: string
+        default: "3.13"
+      dry-run:
+        description: Build and check only; skip the PyPI upload
+        type: boolean
+        default: false
+      environment:
+        description: GitHub environment of the upload job
+        type: string
+        default: pypi
+    secrets:
+      PYPI_API_TOKEN:
+        description: PyPI API token; required unless dry-run is true
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Install build tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install build twine
+      - name: Build package
+        run: python -m build
+      - name: Check distributions
+        run: twine check --strict dist/*
+      - name: List built files
+        run: |
+          {
+            echo "### Built files"
+            echo ""
+            ls -1 dist | sed 's/^/- /'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: ${{ inputs.working-directory }}/dist
+          if-no-files-found: error
+
+  upload:
+    if: ${{ !inputs.dry-run }}
+    needs: build
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Check PyPI token
+        env:
+          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          if [ -z "$PYPI_API_TOKEN" ]; then
+            echo "::error::PYPI_API_TOKEN is empty. The caller must pass it: secrets: PYPI_API_TOKEN."
+            exit 1
+          fi
+      - name: Download dist artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: ${{ inputs.working-directory }}/dist
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+      - name: Install twine
+        run: |
+          python -m pip install --upgrade pip
+          pip install twine
+      - name: Publish to PyPI
+        env:
+          TWINE_USERNAME: __token__
+          TWINE_PASSWORD: ${{ secrets.PYPI_API_TOKEN }}
+        run: twine upload dist/*
