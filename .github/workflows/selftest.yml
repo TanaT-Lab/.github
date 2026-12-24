@@ -1,0 +1,73 @@
+# selftest.yml: runs every reusable workflow of this repo on the fixture package
+# (tests/fixture-package/) at each PR, at each push to main, and by hand.
+#
+# Each job calls the workflow of the same commit (./.github/workflows/<x>.yml),
+# so a PR tests its own changes. Files fetched from TanaT-Lab/.github through
+# ci-ref (ruff.toml, scripts/extract_changelog.sh) come from the commit under
+# test, not from v1.
+#
+# Dry run only: publish and release skip their outside effect (no PyPI upload,
+# no GitHub release) and docs does not deploy to Pages. No secret is passed.
+#
+# Jobs that call a reusable workflow declare the permissions it needs: the
+# caller must grant them, even in dry run (GitHub refuses the call otherwise).
+
+name: Self-test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    uses: ./.github/workflows/lint.yml
+    with:
+      working-directory: tests/fixture-package
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+  test:
+    uses: ./.github/workflows/test.yml
+    with:
+      working-directory: tests/fixture-package
+      codecov: false
+
+  publish:
+    uses: ./.github/workflows/publish.yml
+    with:
+      working-directory: tests/fixture-package
+      dry-run: true
+
+  release:
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml
+    with:
+      working-directory: tests/fixture-package
+      version: v0.1.0
+      ci-ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      dry-run: true
+
+  docs:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/docs.yml
+    with:
+      working-directory: tests/fixture-package
+      build-command: sphinx-build -b html docs public
+      deploy: false
+
+  changelog:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Test extract_changelog.sh
+        run: bash tests/extract_changelog/run.sh

@@ -1,0 +1,126 @@
+# Reusable workflow: GitHub release with the notes of its CHANGELOG section.
+#
+# What it does:
+#   release - checks out the caller, fetches this repo at ci-ref into
+#             $RUNNER_TEMP/tanat-ci, extracts the CHANGELOG section of the
+#             version into a notes file, then creates the GitHub release of
+#             the tag with those notes (skipped when dry-run is true).
+#             Dry run: the notes are shown in the step summary only.
+#
+# Inputs:
+#   working-directory  package root in the caller repo (default ".")
+#   changelog          changelog path, relative to working-directory
+#                      (default "CHANGELOG.md")
+#   version            tag of the release (default empty: the caller's
+#                      github.ref_name)
+#   ci-ref             TanaT-Lab/.github ref that provides the script
+#                      (default "v1")
+#   dry-run            true: extract and show the notes, create no release
+#                      (default false)
+#
+# Permissions: the job needs contents: write. The caller must grant it, even
+# for a dry run (GitHub refuses the call otherwise).
+#
+# Caller snippet (on tag push, after the publish job):
+#
+#   jobs:
+#     release:
+#       if: startsWith(github.ref, 'refs/tags/v')
+#       permissions:
+#         contents: write
+#       uses: TanaT-Lab/.github/.github/workflows/release.yml@v1
+
+name: Release
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Package root in the caller repo
+        type: string
+        default: "."
+      changelog:
+        description: Changelog path, relative to working-directory
+        type: string
+        default: "CHANGELOG.md"
+      version:
+        description: Release tag; empty means the caller's github.ref_name
+        type: string
+        default: ""
+      ci-ref:
+        description: TanaT-Lab/.github ref that provides the script
+        type: string
+        default: "v1"
+      dry-run:
+        description: Show the notes in the step summary; create no release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Checkout caller
+        uses: actions/checkout@v4
+
+      - name: Checkout TanaT-Lab/.github at ci-ref
+        uses: actions/checkout@v4
+        with:
+          repository: TanaT-Lab/.github
+          ref: ${{ inputs.ci-ref }}
+          path: .tanat-ci
+
+      - name: Move shared CI files out of the caller tree
+        run: mv "$GITHUB_WORKSPACE/.tanat-ci" "$RUNNER_TEMP/tanat-ci"
+
+      - name: Resolve version
+        id: version
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version="${VERSION_INPUT:-$REF_NAME}"
+          if [ -z "$version" ]; then
+            echo "::error::No version: the version input is empty and github.ref_name is empty."
+            exit 1
+          fi
+          if [[ "$version" == *$'\n'* ]]; then
+            echo "::error::The version must be a single line."
+            exit 1
+          fi
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Extract release notes
+        env:
+          CHANGELOG_FILE: ${{ inputs.changelog }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          bash "$RUNNER_TEMP/tanat-ci/scripts/extract_changelog.sh" "$CHANGELOG_FILE" "$VERSION" \
+            > "$RUNNER_TEMP/release-notes.md"
+
+      - name: Dry run - show release notes
+        if: ${{ inputs.dry-run }}
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          {
+            printf '### Release notes for %s\n\n' "$VERSION"
+            cat "$RUNNER_TEMP/release-notes.md"
+            printf '\n\nDry run: no release created.\n'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create GitHub release
+        if: ${{ !inputs.dry-run }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.version }}
+          body_path: ${{ runner.temp }}/release-notes.md
+          generate_release_notes: false

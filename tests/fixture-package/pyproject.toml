@@ -1,0 +1,37 @@
+[build-system]
+requires = [
+    "hatchling",
+]
+build-backend = "hatchling.build"
+
+[project]
+name = "tanat-ci-fixture"
+version = "0.1.0"
+description = "A tiny package used to test the TanaT-Lab shared CI workflows."
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest",
+    "pytest-xdist",
+    "pytest-cov",
+]
+doc = [
+    "sphinx",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tanat_ci_fixture"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
