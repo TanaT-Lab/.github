@@ -1,0 +1,120 @@
+# docs.yml: build a package's documentation with a caller-given command and,
+# unless `deploy` is false, publish it to GitHub Pages.
+#
+# Inputs:
+#   working-directory  Package root in the caller repo. Default ".".
+#   python-version     Python used for the build. Default "3.13".
+#   extras             Extras installed as ".[<extras>]" before the build.
+#                      Default "doc". Empty: nothing is installed.
+#   build-command      Required. Run with `bash -c` in working-directory.
+#                      Must write the site to output-dir.
+#   output-dir         Built site, relative to working-directory. Must contain
+#                      index.html. Default "public".
+#   deploy             Boolean. Default false. When false, the deploy job is
+#                      skipped and nothing is published (dry run).
+#
+# Permissions the caller must grant (GitHub refuses the call otherwise, even
+# when the deploy job is skipped):
+#   permissions:
+#     contents: read
+#     pages: write
+#     id-token: write
+#
+# Caller snippet (TanaT's docs job, from TanaT/.github/workflows/ci.yml):
+#   docs:
+#     needs: [test]
+#     permissions:
+#       contents: read
+#       pages: write
+#       id-token: write
+#     uses: TanaT-Lab/.github/.github/workflows/docs.yml@v1
+#     with:
+#       extras: sql,tutorials,doc
+#       build-command: bash scripts/build_documentation.sh -n
+#       deploy: true
+
+name: docs
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        type: string
+        default: "."
+      python-version:
+        type: string
+        default: "3.13"
+      extras:
+        type: string
+        default: "doc"
+      build-command:
+        type: string
+        required: true
+      output-dir:
+        type: string
+        default: "public"
+      deploy:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Install package
+        if: ${{ inputs.extras != '' }}
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          EXTRAS: ${{ inputs.extras }}
+        run: |
+          python -m pip install --upgrade pip
+          pip install ".[${EXTRAS}]"
+
+      - name: Build documentation
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          BUILD_COMMAND: ${{ inputs.build-command }}
+        run: bash -c "$BUILD_COMMAND"
+
+      - name: Check output
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          OUTPUT_DIR: ${{ inputs.output-dir }}
+        run: |
+          if [ ! -f "$OUTPUT_DIR/index.html" ]; then
+            echo "::error::$OUTPUT_DIR/index.html not found after the build"
+            exit 1
+          fi
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ${{ inputs.working-directory }}/${{ inputs.output-dir }}
+
+  deploy:
+    if: ${{ inputs.deploy }}
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4
