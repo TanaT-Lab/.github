@@ -35,6 +35,9 @@ jobs:
     with:
       working-directory: tests/fixture-package
       codecov: false
+      # Guards against 0 % coverage (issue #3): fails the run under 50 %.
+      cov-source: src/tanat_ci_fixture
+      pytest-args: "-n auto --import-mode=importlib --cov-fail-under=50"
 
   publish:
     uses: ./.github/workflows/publish.yml

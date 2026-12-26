@@ -101,7 +101,7 @@ jobs:
           else
             SPEC="."
           fi
-          python -m pip install "$SPEC"
+          python -m pip install -e "$SPEC"
 
       - name: Run tests
         env:
